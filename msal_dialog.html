@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>UnaXL — Microsoft Sign-in</title>
+    <style>
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            font-family: 'Segoe UI', sans-serif;
+            color: #555;
+            background: #fafafa;
+        }
+
+        .spinner {
+            width: 32px;
+            height: 32px;
+            border: 3px solid #e0e0e0;
+            border-top-color: #0078d4;
+            border-radius: 50%;
+            animation: spin .8s linear infinite;
+            margin: 0 auto 12px;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg)
+            }
+        }
+
+        .container {
+            text-align: center;
+        }
+
+        .error {
+            color: #d32f2f;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="spinner"></div>
+        <p id="status">Connecting to Microsoft…</p>
+    </div>
+
+    <script>
+        /**
+         * Microsoft MSAL Dialog — Manual PKCE flow (same pattern as Google auth_dialog.html).
+         *
+         * Why manual PKCE instead of MSAL's loginRedirect()?
+         *   MSAL stores the PKCE code_verifier in sessionStorage before calling loginRedirect().
+         *   When the dialog navigates to Microsoft's login page (different origin), sessionStorage
+         *   is cleared. When Microsoft redirects back to /una/oauth/callback, handleRedirectPromise()
+         *   can't find the verifier → returns null → token exchange fails silently.
+         *
+         * Manual PKCE stores the verifier in BOTH sessionStorage AND localStorage so it
+         * persists across the cross-origin navigation, exactly like auth_dialog.html does
+         * for Google. oauth_callback.html picks it up and exchanges the code directly
+         * with Microsoft's token endpoint.
+         */
+        (async function () {
+            var statusEl = document.getElementById('status')
+
+            // ── PKCE helpers ──────────────────────────────────────────────
+            function randomBytes(len) {
+                var arr = new Uint8Array(len)
+                crypto.getRandomValues(arr)
+                return arr
+            }
+            function base64urlEncode(arr) {
+                return btoa(String.fromCharCode.apply(null, arr))
+                    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+            }
+            async function sha256(plain) {
+                var encoder = new TextEncoder()
+                var data = encoder.encode(plain)
+                var hash = await crypto.subtle.digest('SHA-256', data)
+                return new Uint8Array(hash)
+            }
+
+            try {
+                // Generate PKCE pair
+                var verifierBytes = randomBytes(48)
+                var codeVerifier = base64urlEncode(verifierBytes)
+                var challengeBytes = await sha256(codeVerifier)
+                var codeChallenge = base64urlEncode(challengeBytes)
+                var state = base64urlEncode(randomBytes(16))
+                var nonce = base64urlEncode(randomBytes(16))
+
+                // Store verifier in BOTH storages so it survives the cross-origin redirect
+                // (sessionStorage clears when navigating to microsoft.com; localStorage persists)
+                sessionStorage.setItem('msal_pkce_verifier', codeVerifier)
+                localStorage.setItem('msal_pkce_verifier', codeVerifier)
+                localStorage.setItem('msal_pkce_state', state)
+                localStorage.setItem('una_msal_flow', 'office-dialog-pkce')
+
+                var CLIENT_ID = '3a9ea044-f3dd-48d5-a4e0-a092ff0568ec'
+                var REDIRECT_URI = window.location.origin + '/una/oauth/callback'
+                // Only request the custom Una API scope + OIDC scopes.
+                // DO NOT add User.Read (Microsoft Graph) here — mixing scopes from
+                // different resources (api://... and graph.microsoft.com) causes Microsoft
+                // to return a Graph Bearer token whose audience the Una API rejects.
+                var SCOPES = [
+                    'openid', 'profile', 'email',
+                    'api://3a9ea044-f3dd-48d5-a4e0-a092ff0568ec/una'
+                ].join(' ')
+
+                var authUrl = 'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize'
+                    + '?client_id=' + encodeURIComponent(CLIENT_ID)
+                    + '&response_type=code'
+                    + '&redirect_uri=' + encodeURIComponent(REDIRECT_URI)
+                    + '&scope=' + encodeURIComponent(SCOPES)
+                    + '&code_challenge=' + codeChallenge
+                    + '&code_challenge_method=S256'
+                    + '&prompt=select_account'
+                    + '&nonce=' + nonce
+                    + '&state=' + state
+
+
+                statusEl.textContent = 'Redirecting to Microsoft…'
+                window.location.href = authUrl
+                // Dialog navigates to Microsoft — nothing after this runs
+
+            } catch (e) {
+                console.error('[msal-dialog] Error:', e)
+                localStorage.removeItem('una_msal_flow')
+                localStorage.removeItem('msal_pkce_verifier')
+                statusEl.className = 'error'
+                statusEl.textContent = 'Failed to start Microsoft sign-in: ' + (e.message || e)
+            }
+        })()
+    </script>
+</body>
+
+</html>

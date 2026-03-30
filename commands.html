@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>UnaXL Commands</title>
+  <!-- Office.js is required for ExecuteFunction commands -->
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js" type="text/javascript"></script>
+  <script>
+    /**
+     * UnaXL Ribbon Commands
+     * 
+     * This file runs in a separate JavaScript runtime from the task pane.
+     * It handles ExecuteFunction ribbon button clicks that can work
+     * independently without the Vue task pane being loaded.
+     * 
+     * Functions registered here are called directly by the Office ribbon,
+     * even when the task pane is closed or busy.
+     */
+
+    Office.onReady(function () {
+      // Register all command functions on the global scope
+      // Office requires these to be on `window` (global)
+    });
+
+    // ── Hide Cells ──────────────────────────────────────────────
+    // Scans the active sheet for cells containing "hiderow" or "hidecolumn"
+    // and hides the corresponding rows/columns.
+    function cmdHideCells(event) {
+      Excel.run(function (ctx) {
+        var sheet = ctx.workbook.worksheets.getActiveWorksheet();
+        var usedRange = sheet.getUsedRange();
+        usedRange.load('values, rowIndex, columnIndex, rowCount, columnCount');
+        return ctx.sync().then(function () {
+          var values = usedRange.values;
+          var startRow = usedRange.rowIndex;
+          var startCol = usedRange.columnIndex;
+          var hiddenRows = 0;
+          var hiddenCols = 0;
+          var hiddenRowSet = {};
+          var hiddenColSet = {};
+
+          for (var r = 0; r < values.length; r++) {
+            var row = values[r];
+            if (!row) continue;
+            for (var c = 0; c < row.length; c++) {
+              var cellVal = String(row[c] || '').toLowerCase().trim();
+              if (cellVal === 'hiderow' && !hiddenRowSet[startRow + r]) {
+                var rowRange = sheet.getRange((startRow + r + 1) + ':' + (startRow + r + 1));
+                rowRange.rowHidden = true;
+                hiddenRowSet[startRow + r] = true;
+                hiddenRows++;
+              }
+              if (cellVal === 'hidecolumn' && !hiddenColSet[startCol + c]) {
+                var colRange = sheet.getRangeByIndexes(0, startCol + c, 1, 1).getEntireColumn();
+                colRange.columnHidden = true;
+                hiddenColSet[startCol + c] = true;
+                hiddenCols++;
+              }
+            }
+          }
+
+          return ctx.sync().then(function () {
+            console.log('[Commands] hideCells: hidden ' + hiddenRows + ' row(s), ' + hiddenCols + ' column(s)');
+            event.completed();
+          });
+        });
+      }).catch(function (err) {
+        console.error('[Commands] Hide cells failed:', err);
+        event.completed();
+      });
+    }
+
+    // ── Show Cells ──────────────────────────────────────────────
+    // Scans the active sheet for cells containing "hiderow" or "hidecolumn"
+    // and unhides the corresponding rows/columns.
+    function cmdShowCells(event) {
+      Excel.run(function (ctx) {
+        var sheet = ctx.workbook.worksheets.getActiveWorksheet();
+        // Pass true so hidden rows/columns are included in the used range
+        var usedRange = sheet.getUsedRange(true);
+        usedRange.load('values, rowIndex, columnIndex, rowCount, columnCount');
+        return ctx.sync().then(function () {
+          var values = usedRange.values;
+          var startRow = usedRange.rowIndex;
+          var startCol = usedRange.columnIndex;
+          var shownRows = 0;
+          var shownCols = 0;
+          var shownRowSet = {};
+          var shownColSet = {};
+
+          for (var r = 0; r < values.length; r++) {
+            var row = values[r];
+            if (!row) continue;
+            for (var c = 0; c < row.length; c++) {
+              var cellVal = String(row[c] || '').toLowerCase().trim();
+              if (cellVal === 'hiderow' && !shownRowSet[startRow + r]) {
+                var rowRange = sheet.getRange((startRow + r + 1) + ':' + (startRow + r + 1));
+                rowRange.rowHidden = false;
+                shownRowSet[startRow + r] = true;
+                shownRows++;
+              }
+              if (cellVal === 'hidecolumn' && !shownColSet[startCol + c]) {
+                var colRange = sheet.getRangeByIndexes(0, startCol + c, 1, 1).getEntireColumn();
+                colRange.columnHidden = false;
+                shownColSet[startCol + c] = true;
+                shownCols++;
+              }
+            }
+          }
+
+          return ctx.sync().then(function () {
+            console.log('[Commands] showCells: shown ' + shownRows + ' row(s), ' + shownCols + ' column(s)');
+            event.completed();
+          });
+        });
+      }).catch(function (err) {
+        console.error('[Commands] Show cells failed:', err);
+        event.completed();
+      });
+    }
+
+    // ── Refresh Data ────────────────────────────────────────────
+    // Opens / focuses the task pane — the user then clicks Get Data there.
+    // (Cannot call full API from this runtime, so just show the task pane.)
+    function cmdRefreshData(event) {
+      // For commands that need the Vue app state (auth, API, etc.),
+      // we just complete here — the ShowTaskpane already opens the pane.
+      event.completed();
+    }
+
+    // Register functions globally so the manifest can reference them
+    window.cmdHideCells = cmdHideCells;
+    window.cmdShowCells = cmdShowCells;
+    window.cmdRefreshData = cmdRefreshData;
+  </script>
+</head>
+<body>
+</body>
+</html>

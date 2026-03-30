@@ -1,0 +1,108 @@
+// ─────────────────────────────────────────────────────────────────
+//  Main Stylesheet
+//
+//  Tailwind's layers are assigned via @layer and the
+//  PrimeVue overrides are imported from a dedicated partial.
+// ─────────────────────────────────────────────────────────────────
+
+// CSS Layer ordering — must match cssLayer.order in theme/index.ts
+
+// PrimeVue component-level CSS overrides
+@use './primevue.overrides';
+
+@layer tailwind-base, tailwind-components, primeui, tailwind-utilities;
+
+@layer tailwind-base {
+    @tailwind base;
+}
+
+@layer tailwind-components {
+    @tailwind components;
+}
+
+@layer tailwind-utilities {
+    @tailwind utilities;
+}
+
+
+// ── Vue Transition animations ──────────────────────────────────
+//    Global <Transition> classes — cannot be expressed via theme.ts
+// ────────────────────────────────────────────────────────────────
+.fade-enter-active,
+.fade-leave-active {
+    transition: opacity 0.2s;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+    opacity: 0;
+}
+
+.fade-enter-to,
+.fade-leave-from {
+    opacity: 1;
+}
+
+.dropdown-enter-active {
+    animation: dropIn 0.2s ease;
+}
+
+.dropdown-leave-active {
+    animation: dropOut 0.15s ease;
+}
+
+.toast-enter-active {
+    animation: slideIn 0.3s ease;
+}
+
+.toast-leave-active {
+    animation: slideOut 0.3s ease;
+}
+
+@keyframes dropIn {
+    from {
+        opacity: 0;
+        transform: translateY(-8px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes dropOut {
+    from {
+        opacity: 1;
+        transform: translateY(0);
+    }
+
+    to {
+        opacity: 0;
+        transform: translateY(-8px);
+    }
+}
+
+@keyframes slideIn {
+    from {
+        transform: translateX(100%);
+        opacity: 0;
+    }
+
+    to {
+        transform: translateX(0);
+        opacity: 1;
+    }
+}
+
+@keyframes slideOut {
+    from {
+        transform: translateX(0);
+        opacity: 1;
+    }
+
+    to {
+        transform: translateX(100%);
+        opacity: 0;
+    }
+}

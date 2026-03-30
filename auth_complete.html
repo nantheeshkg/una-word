@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+
+<head>
+    <meta charset="UTF-8" />
+    <title>UnaXL — Auth</title>
+</head>
+
+<body>
+    <!--
+        MSAL Blank Redirect Page
+        ========================
+        This page serves as the redirectUri for MSAL loginPopup() calls.
+        After Microsoft redirects here with the auth code, the MSAL library
+        in this window reads the hash/query params and sends the result back
+        to the opener window (the task pane) before closing itself.
+
+        IMPORTANT: This page MUST be registered as a redirect URI in Azure AD
+        (App registrations → Authentication → Single-page application redirect URIs).
+        Add: https://<your-domain>/una/auth-complete
+    -->
+    <script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
+    <script>
+        // Let MSAL handle the redirect response and close the popup window
+        (async () => {
+            try {
+                const msalInstance = new msal.PublicClientApplication({
+                    auth: {
+                        clientId: '3a9ea044-f3dd-48d5-a4e0-a092ff0568ec',
+                        authority: 'https://login.microsoftonline.com/organizations',
+                        redirectUri: window.location.href.split('?')[0].split('#')[0],
+                    },
+                    cache: {
+                        cacheLocation: 'localStorage',
+                        storeAuthStateInCookie: true,
+                    },
+                })
+                await msalInstance.initialize()
+                await msalInstance.handleRedirectPromise()
+            } catch (e) {
+                console.error('[auth-complete] Error handling redirect:', e)
+            }
+        })()
+    </script>
+</body>
+
+</html>

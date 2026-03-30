@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>UnaXL — Completing sign-in…</title>
+    <style>
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            font-family: 'Segoe UI', sans-serif;
+            color: #555;
+            background: #fafafa;
+        }
+
+        .spinner {
+            width: 32px;
+            height: 32px;
+            border: 3px solid #e0e0e0;
+            border-top-color: #0078d4;
+            border-radius: 50%;
+            animation: spin .8s linear infinite;
+            margin: 0 auto 12px;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg)
+            }
+        }
+
+        .container {
+            text-align: center;
+        }
+
+        .error {
+            color: #d32f2f;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="spinner"></div>
+        <p id="status">Completing sign-in…</p>
+    </div>
+
+    <!-- Office.js for messageParent in Office dialog context -->
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+
+    <script>
+        /**
+         * OAuth Callback — /una/oauth/callback
+         *
+         * Handles three sign-in flows:
+         *
+         * 1. Google PKCE (via auth_dialog.html)
+         *    Detected by: sessionStorage['pkce_code_verifier'] is set
+         *    Action: send { type:'auth-code', code, codeVerifier } via messageParent
+         *
+         * 2. Microsoft manual PKCE (via msal_dialog.html, Office add-in)
+         *    Detected by: localStorage['una_msal_flow'] === 'office-dialog-pkce'
+         *    Action: exchange code with Microsoft token endpoint directly,
+         *            send { type:'msal-auth-result', accessToken, idToken, account } via messageParent
+         *
+         * 3. Microsoft MSAL loginPopup (browser fallback, no Office)
+         *    Detected by: no markers set but ?code= in URL
+         *    Action: load msal-redirect-bridge.min.js (BroadcastChannel to task pane opener)
+         */
+        (async function () {
+            var statusEl = document.getElementById('status')
+            console.log('window.location.search',window.location.search)
+            var params = new URLSearchParams(window.location.search)
+            console.log(params,'pppppppppppppppppppppppppppp')
+            var error = params.get('error')
+            var errorDesc = params.get('error_description')
+            var code = params.get('code')
+
+            // ── Flow detection ────────────────────────────────────────────
+            // Google: sessionStorage marker (set in auth_dialog.html before redirect)
+            var pkceVerifier = sessionStorage.getItem('pkce_code_verifier')
+            var isGoogle = !!pkceVerifier
+
+            // Microsoft Office dialog: localStorage marker (survives cross-origin nav)
+            var msalFlow = localStorage.getItem('una_msal_flow')
+            var isMsalOffice = !isGoogle && msalFlow === 'office-dialog-pkce'
+
+            console.log('[callback] code:', !!code, '| google:', isGoogle, '| msal-office:', isMsalOffice)
+           
+            // ── Auth provider error ───────────────────────────────────────
+            if (error) {
+                var errMsg = errorDesc || error
+                console.error('[callback] Auth error:', errMsg)
+                statusEl.className = 'error'
+                statusEl.textContent = 'Sign-in failed: ' + errMsg
+                if (isGoogle) { sendViaOffice({ type: 'auth-error', error: errMsg }); return }
+                if (isMsalOffice) {
+                    localStorage.removeItem('una_msal_flow')
+                    localStorage.removeItem('msal_pkce_verifier')
+                    sendViaOffice({ type: 'msal-auth-error', error: errMsg })
+                    return
+                }
+                return
+            }
+
+            // ── CASE 1: Google PKCE ───────────────────────────────────────
+            if (isGoogle) {
+                sessionStorage.removeItem('pkce_code_verifier')
+                if (!code) { sendViaOffice({ type: 'auth-error', error: 'No authorization code received' }); return }
+                console.log('[callback] Google PKCE flow — sending code to task pane')
+                sendViaOffice({ type: 'auth-code', code: code, codeVerifier: pkceVerifier })
+                return
+            }
+
+            // ── CASE 2: Microsoft manual PKCE (Office dialog) ─────────────
+            console.log('88888888888888888888888')
+            if (isMsalOffice) {
+                console.log('999999999999999999999999999')
+                statusEl.textContent = 'Completing Microsoft sign-in…'
+                // Clean up markers immediately
+                localStorage.removeItem('una_msal_flow')
+                var codeVerifier = localStorage.getItem('msal_pkce_verifier')
+                localStorage.removeItem('msal_pkce_verifier')
+                localStorage.removeItem('msal_pkce_state')
+
+                if (!code) {
+                    sendViaOffice({ type: 'msal-auth-error', error: 'No authorization code received from Microsoft' })
+                    return
+                }
+                if (!codeVerifier) {
+                    sendViaOffice({ type: 'msal-auth-error', error: 'PKCE verifier missing — please try signing in again' })
+                    return
+                }
+
+                try {
+                    console.log('[callback] Microsoft PKCE: exchanging code for token')
+                    // Exchange auth code for tokens directly with Microsoft
+                    var tokenRes = await fetch(
+                        'https://login.microsoftonline.com/organizations/oauth2/v2.0/token',
+                        {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: new URLSearchParams({
+                                client_id: '3a9ea044-f3dd-48d5-a4e0-a092ff0568ec',
+                                grant_type: 'authorization_code',
+                                code: code,
+                                redirect_uri: window.location.origin + '/una/oauth/callback',
+                                code_verifier: codeVerifier,
+                                scope: 'openid profile email api://3a9ea044-f3dd-48d5-a4e0-a092ff0568ec/una',
+                            })
+                        }
+                    )
+
+                    if (!tokenRes.ok) {
+                        var errBody = await tokenRes.text()
+                        throw new Error('Token exchange failed (' + tokenRes.status + '): ' + errBody)
+                    }
+
+                    var tokenData = await tokenRes.json()
+                    if (tokenData.error) {
+                        throw new Error(tokenData.error_description || tokenData.error)
+                    }
+
+                    var accessToken = tokenData.access_token
+                    var idToken = tokenData.id_token
+
+                    if (!accessToken && !idToken) {
+                        throw new Error('No token returned by Microsoft token endpoint')
+                    }
+
+                    // Decode idToken to reconstruct account info (no MSAL needed)
+                    var account = null
+                    if (idToken) {
+                        try {
+                            var parts = idToken.split('.')
+                            var payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')))
+                            account = {
+                                homeAccountId: (payload.oid || payload.sub) + '.' + (payload.tid || ''),
+                                environment: 'login.windows.net',
+                                tenantId: payload.tid || '',
+                                username: payload.preferred_username || payload.email || payload.upn || '',
+                                localAccountId: payload.oid || payload.sub || '',
+                                name: payload.name || payload.preferred_username || '',
+                                idTokenClaims: payload,
+                            }
+                        } catch (jwtErr) {
+                            console.warn('[callback] Could not decode idToken:', jwtErr)
+                        }
+                    }
+
+                    console.log('[callback] Microsoft token obtained — sending to task pane')
+                    statusEl.textContent = 'Sign-in complete!'
+
+                    sendViaOffice({
+                        type: 'msal-auth-result',
+                        accessToken: accessToken,
+                        idToken: idToken,
+                        account: account,
+                        scopes: (tokenData.scope || '').split(' '),
+                        expiresOn: new Date(Date.now() + (tokenData.expires_in || 3600) * 1000).toISOString(),
+                        tenantId: account ? account.tenantId : '',
+                        uniqueId: account ? account.localAccountId : '',
+                    })
+
+                } catch (e) {
+                    console.error('[callback] Microsoft token exchange error:', e)
+                    sendViaOffice({ type: 'msal-auth-error', error: e.message || String(e) })
+                }
+                return
+            }
+
+            // ── CASE 3: Microsoft loginPopup browser fallback ─────────────
+            if (code) {
+                console.log('[callback] Microsoft browser popup fallback — loading redirect bridge')
+                statusEl.textContent = 'Completing Microsoft sign-in…'
+                var script = document.createElement('script')
+                script.src = '/msal-redirect-bridge.min.js'
+                script.onerror = function () {
+                    statusEl.className = 'error'
+                    statusEl.textContent = 'Sign-in failed. Please close this window and try again.'
+                }
+                document.head.appendChild(script)
+            }
+
+            // ── sendViaOffice: wait for Office.js then call messageParent ──
+            function sendViaOffice(data) {
+                var json = JSON.stringify(data)
+
+                // Fast path: Office.js already loaded
+                if (typeof Office !== 'undefined' && Office.context && Office.context.ui &&
+                    typeof Office.context.ui.messageParent === 'function') {
+                    Office.context.ui.messageParent(json)
+                    return
+                }
+
+                // Office.js is still loading — wait
+                if (typeof Office !== 'undefined') {
+                    Office.onReady(function () {
+                        if (Office.context && Office.context.ui && Office.context.ui.messageParent) {
+                            Office.context.ui.messageParent(json)
+                        } else {
+                            tryOpener(json)
+                        }
+                    })
+                    return
+                }
+
+                // No Office at all (browser) — try window.opener
+                tryOpener(json)
+            }
+
+            function tryOpener(json) {
+                if (window.opener) {
+                    window.opener.postMessage(json, window.location.origin)
+                    statusEl.textContent = 'Sign-in complete!'
+                    setTimeout(function () { window.close() }, 1000)
+                } else {
+                    statusEl.className = 'error'
+                    statusEl.textContent = 'Could not communicate with add-in. Please close this window and try again.'
+                }
+            }
+        })()
+    </script>
+</body>
+
+</html>

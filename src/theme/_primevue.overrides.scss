@@ -1,0 +1,59 @@
+/* PrimeVue Component Overrides
+   All custom PrimeVue style overrides live here inside @layer primeui
+   so they sit correctly in the cascade (above Tailwind components,
+   below Tailwind utilities). Matches Una's primevue.overrides.scss. */
+
+@layer primeui {
+
+    /* ── Button hover/active glow ────────────────────────────────── */
+    button.p-button-primary:not(:disabled):hover {
+        box-shadow: 0px 0px 20px rgba(235, 101, 53, 0.5);
+    }
+
+    button.p-button-primary:not(:disabled):active {
+        box-shadow: 0px 0px 20px rgba(235, 101, 53, 0.5);
+    }
+
+    button.p-button-outlined:not(:disabled):hover {
+        border-color: #c8562d;
+        box-shadow: 0px 0px 20px rgba(235, 101, 53, 0.25);
+    }
+
+    /* ── Tooltip arrow ───────────────────────────────────────────── */
+    .p-tooltip-arrow {
+        width: 4px !important;
+        height: 4px !important;
+    }
+
+    /* ── TreeSelect focus ────────────────────────────────────────── */
+    .p-tree-node:focus-visible>.p-tree-node-content {
+        background-color: var(--p-tree-node-hover-background);
+        color: var(--p-tree-node-hover-color);
+    }
+
+    /* ── Tabs — borderless style ─────────────────────────────────── */
+    .p-tablist-active-bar {
+        display: none !important;
+    }
+
+    .p-tabs,
+    .p-tablist,
+    .p-tab,
+    .p-tabpanels,
+    .p-tabpanel {
+        border: none !important;
+    }
+
+    /* ── FloatLabel + Select with null value ─────────────────────── */
+    /* When a Select shows a placeholder (value is null, e.g. "(default)"),
+       PrimeVue doesn't mark it as filled so the label un-floats and overlaps.
+       Force the label to stay floated and centered on the top border line. */
+    .p-floatlabel:has(.p-select-label.p-placeholder) label,
+    .p-floatlabel:has(.p-multiselect-label.p-placeholder) label {
+        top: 0;
+        transform: translateY(-50%);
+        font-size: 0.75rem;
+        background: var(--p-select-background, var(--p-surface-0, #fff));
+        padding: 0 0.25rem;
+    }
+}

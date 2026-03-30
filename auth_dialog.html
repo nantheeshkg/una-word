@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>UnaXL — Signing in…</title>
+    <style>
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            font-family: 'Segoe UI', sans-serif;
+            color: #555;
+            background: #fafafa;
+        }
+
+        .spinner {
+            width: 32px;
+            height: 32px;
+            border: 3px solid #e0e0e0;
+            border-top-color: #0078d4;
+            border-radius: 50%;
+            animation: spin .8s linear infinite;
+            margin: 0 auto 12px;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg)
+            }
+        }
+
+        p {
+            text-align: center;
+        }
+    </style>
+</head>
+
+<body>
+    <div>
+        <div class="spinner"></div>
+        <p>Redirecting to sign-in…</p>
+    </div>
+
+    <script>
+        /**
+         * Auth Dialog — PKCE Authorization Code flow for Azure B2C (Google).
+         *
+         * 1. Generate code_verifier + code_challenge (PKCE S256)
+         * 2. Store code_verifier in sessionStorage (same window as callback)
+         * 3. Redirect to Azure B2C /authorize endpoint
+         */
+        (async function () {
+            // ── Provider config map ────────────────────────────────────
+            const PROVIDERS = {
+                google: {
+                    clientId: '0f3b8ce5-45fc-4c15-9ae6-06080e05d8e2',
+                    authority: 'https://unasoftdotapp.b2clogin.com/unasoftdotapp.onmicrosoft.com/B2C_1_Google2',
+                    scope: 'https://unasoftdotapp.onmicrosoft.com/0f3b8ce5-45fc-4c15-9ae6-06080e05d8e2/unaservice openid offline_access',
+                },
+            }
+
+            // ── Read query params ──────────────────────────────────────
+            const params = new URLSearchParams(window.location.search)
+            const provider = params.get('provider') || 'google'
+            const config = PROVIDERS[provider]
+
+            if (!config) {
+                document.body.innerHTML = '<p style="color:red">Unknown provider: ' + provider + '</p>'
+                return
+            }
+
+            // ── PKCE helpers ───────────────────────────────────────────
+            function generateCodeVerifier() {
+                const array = new Uint8Array(64)
+                crypto.getRandomValues(array)
+                return base64urlEncode(array)
+            }
+
+            function base64urlEncode(buffer) {
+                let str = ''
+                const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
+                for (let i = 0; i < bytes.length; i++) {
+                    str += String.fromCharCode(bytes[i])
+                }
+                return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+            }
+
+            async function generateCodeChallenge(verifier) {
+                const encoder = new TextEncoder()
+                const data = encoder.encode(verifier)
+                const digest = await crypto.subtle.digest('SHA-256', data)
+                return base64urlEncode(digest)
+            }
+
+            // ── Generate PKCE pair ─────────────────────────────────────
+            const codeVerifier = generateCodeVerifier()
+            const codeChallenge = await generateCodeChallenge(codeVerifier)
+
+            // Store code_verifier in sessionStorage (shared with oauth_callback in same window)
+            sessionStorage.setItem('pkce_code_verifier', codeVerifier)
+
+            // ── Build authorization URL ────────────────────────────────
+            const redirectUri = window.location.origin + '/una/oauth/callback'
+            const authUrl = new URL(config.authority + '/oauth2/v2.0/authorize')
+            authUrl.searchParams.set('client_id', config.clientId)
+            authUrl.searchParams.set('response_type', 'code')
+            authUrl.searchParams.set('redirect_uri', redirectUri)
+            authUrl.searchParams.set('scope', config.scope)
+            authUrl.searchParams.set('code_challenge', codeChallenge)
+            authUrl.searchParams.set('code_challenge_method', 'S256')
+            authUrl.searchParams.set('response_mode', 'query')
+            authUrl.searchParams.set('prompt', 'select_account')
+
+            // ── Redirect ───────────────────────────────────────────────
+            console.log('[auth-dialog] Redirecting to:', authUrl.toString())
+            window.location.href = authUrl.toString()
+        })()
+    </script>
+</body>
+
+</html>
