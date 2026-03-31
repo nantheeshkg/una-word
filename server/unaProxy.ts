@@ -17,6 +17,7 @@ import { loadEnv } from 'vite'
 let UNA_API_BASE = 'https://api.dev.unasoft.app/api'
 let DEFAULT_API_TOKEN = ''
 let DEFAULT_TENANT = '' // No hardcoded default — the client must send x-tenant from the authenticated session
+let ANTHROPIC_API_KEY = ''
 
 /** Route map: frontend path → Una API path */
 const ROUTE_MAP: Record<string, string> = {
@@ -178,8 +179,10 @@ export function unaProxyPlugin(): Plugin {
             UNA_API_BASE = env.UNA_API_BASE_URL || UNA_API_BASE
             DEFAULT_API_TOKEN = env.UNA_API_TOKEN || DEFAULT_API_TOKEN
             DEFAULT_TENANT = env.UNA_DEFAULT_TENANT || DEFAULT_TENANT
+            ANTHROPIC_API_KEY = env.ANTHROPIC_API_KEY || ''
             console.log(`[UnaProxy] API Base: ${UNA_API_BASE}`)
             console.log(`[UnaProxy] Default Tenant: ${DEFAULT_TENANT}`)
+            console.log(`[UnaProxy] Anthropic key: ${ANTHROPIC_API_KEY ? ANTHROPIC_API_KEY.substring(0, 10) + '...' : '(not set)'}`)
             console.log(`[UnaProxy] API Token: ${DEFAULT_API_TOKEN ? DEFAULT_API_TOKEN.substring(0, 8) + '...' : '(not set)'}`)
         },
         configureServer(server: ViteDevServer) {
@@ -223,6 +226,12 @@ export function unaProxyPlugin(): Plugin {
                 else if (pathname.startsWith('/una_proxy/dimension_members/')) {
                     const dimension = decodeURIComponent(pathname.replace('/una_proxy/dimension_members/', ''))
                     unaPath = `/Meta/GetDimensionMembers/${encodeURIComponent(dimension)}`
+                    if (queryString) unaPath += `?${queryString}`
+                }
+                // ─── /una_proxy/measures/:model ────────────────────────────
+                else if (pathname.startsWith('/una_proxy/measures/')) {
+                    const model = decodeURIComponent(pathname.replace('/una_proxy/measures/', ''))
+                    unaPath = `/Meta/GetMeasures/${encodeURIComponent(model)}`
                     if (queryString) unaPath += `?${queryString}`
                 }
                 // ─── /una_proxy/run_query (POST) ───────────────────────────
@@ -335,6 +344,63 @@ export function unaProxyPlugin(): Plugin {
                     res.writeHead(result.status, { 'Content-Type': 'application/json' })
                     res.end(result.body)
                     return
+                }
+                // ─── /una_proxy/ai/chat (POST) — Claude API proxy ────────
+                else if (pathname === '/una_proxy/ai/chat' && method === 'POST') {
+                    const body = await readBody(req)
+                    let bodyJson: any = {}
+                    try { bodyJson = JSON.parse(body) } catch { /* empty */ }
+
+                    if (!ANTHROPIC_API_KEY) {
+                        res.writeHead(500, { 'Content-Type': 'application/json' })
+                        res.end(JSON.stringify({ error: 'ANTHROPIC_API_KEY not configured in .env' }))
+                        return
+                    }
+
+                    const { system, message } = bodyJson
+                    if (!message) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' })
+                        res.end(JSON.stringify({ error: 'Missing "message" in request body' }))
+                        return
+                    }
+
+                    console.log(`[UnaProxy] Claude AI chat: ${message.substring(0, 80)}...`)
+
+                    try {
+                        const claudeRes = await fetch('https://api.anthropic.com/v1/messages', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'x-api-key': ANTHROPIC_API_KEY,
+                                'anthropic-version': '2023-06-01',
+                            },
+                            body: JSON.stringify({
+                                model: 'claude-sonnet-4-20250514',
+                                max_tokens: 4096,
+                                system: system || 'You are a helpful assistant.',
+                                messages: [{ role: 'user', content: message }],
+                            }),
+                        })
+
+                        const claudeBody = await claudeRes.text()
+                        if (!claudeRes.ok) {
+                            console.error(`[UnaProxy] Claude API error: ${claudeRes.status}`, claudeBody)
+                            res.writeHead(claudeRes.status, { 'Content-Type': 'application/json' })
+                            res.end(claudeBody)
+                            return
+                        }
+
+                        const claudeData = JSON.parse(claudeBody)
+                        const content = claudeData.content?.[0]?.text || ''
+                        res.writeHead(200, { 'Content-Type': 'application/json' })
+                        res.end(JSON.stringify({ content }))
+                        return
+                    } catch (e: any) {
+                        console.error(`[UnaProxy] Claude API error:`, e.message)
+                        res.writeHead(502, { 'Content-Type': 'application/json' })
+                        res.end(JSON.stringify({ error: `Claude API failed: ${e.message}` }))
+                        return
+                    }
                 }
                 // ─── /una_proxy/api/* (catch-all for NSwag client) ─────────
                 else if (pathname.startsWith('/una_proxy/api/')) {

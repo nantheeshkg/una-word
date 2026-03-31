@@ -5,16 +5,87 @@
  */
 import { ref, nextTick } from 'vue'
 import { useAiOrchestrator } from '../composables/useAiOrchestrator'
+import { supabase } from '../auth/supabase'
+
+const emit = defineEmits<{
+  (e: 'sendData', payload: string): void
+}>()
 
 const { state, isLoading, sendPrompt, reset } = useAiOrchestrator()
 const inputText = ref('')
 const chatContainer = ref<HTMLElement | null>(null)
+  const table_data = ref<any>()
+
+const convertToTableJson = (input: any): Record<string, any>[] => {
+  const safeData = input?.results?.[0]?.data
+
+  if (!safeData) {
+    console.error('Invalid data format', input)
+    return []
+  }
+
+  const periods = safeData.axes?.[0]?.[0]?.members || []
+  const accounts = safeData.axes?.[1]?.[0]?.members || []
+  const data = safeData.data || []
+
+  const periodMap = new Map<number, string>()
+  periods.forEach((p: any) => periodMap.set(p.key, p.caption))
+
+  const accountMap = new Map<number, string>()
+  accounts.forEach((a: any) => accountMap.set(a.key, a.caption))
+
+  const resultMap = new Map<string, Record<string, any>>()
+
+  accounts.forEach((acc: any) => {
+    const row: Record<string, any> = { Account: acc.caption }
+
+    periods.forEach((p: any) => {
+      row[p.caption] = null
+    })
+
+    resultMap.set(acc.caption, row)
+  })
+
+  data.forEach((item: any) => {
+    const colKey = item?.metadata?.[0]?.[0]
+    const rowKey = item?.metadata?.[1]?.[0]
+
+    const colName = periodMap.get(colKey)
+    const rowName = accountMap.get(rowKey)
+
+    if (!colName || !rowName) return
+
+    const row = resultMap.get(rowName)
+    if (!row) return
+
+    row[colName] = item.data ?? null
+  })
+
+  return Array.from(resultMap.values())
+}
+
+const fetchData = async () => {
+  const { data, error } = await supabase
+    .from('response_data')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .single()
+
+  if (error) console.error(error)
+  else {
+    console.log(data.data,"data.data")
+    table_data.value = await convertToTableJson(data.data)
+    console.log(table_data.value,"table_data.value")
+  }
+}
 
 async function handleSend() {
   const text = inputText.value.trim()
   if (!text || isLoading.value) return
   inputText.value = ''
-  await sendPrompt(text)
+  await fetchData()
+  await sendPrompt(text,table_data.value,emit)
   await nextTick()
   scrollToBottom()
 }
@@ -137,7 +208,7 @@ const examplePrompts = [
             <div class="ai-dots">
               <span class="ai-dot"></span><span class="ai-dot"></span><span class="ai-dot"></span>
             </div>
-            <span class="ai-loading-text">Fetching schema &amp; generating query…</span>
+            <span class="ai-loading-text">Analysing…</span>
           </div>
         </div>
       </div>

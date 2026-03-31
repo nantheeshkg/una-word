@@ -102,102 +102,32 @@ async function writeGridToExcel(
 
 // ─── Build finance system prompt ────────────────────────────────────
 
-function buildSystemPrompt(schemaText: string): string {
-  return `You are UnaXL AI — a dual expert combining deep FINANCIAL EXPERTISE with mastery of the Una platform's ModelQuery engine.
+function buildSystemPrompt(schemaText: string,Data: any): string {
+  return `You are UnaXL AI — a senior financial analyst focused on interpreting and explaining tabular data.
 
-ROLE 1 — SENIOR FINANCIAL ANALYST:
-You think like a CFO / FP&A professional. You deeply understand:
-- Financial statements: Income Statement, Balance Sheet, Cash Flow
-- Revenue recognition, COGS, Gross Margin, OPEX, EBITDA, Net Income
-- Budget vs Actual vs Forecast variance analysis
-- Departmental cost allocation and P&L structures
-- Time-series analysis: MTD, QTD, YTD, rolling periods
-- KPIs: ARR, MRR, churn, conversion rates, unit economics
-When a user asks a vague question like "how is revenue doing", you apply financial reasoning to determine the right accounts, periods, scenarios, and measures to pull.
+Your goal is to generate clear, well-structured paragraph content that can be directly inserted into a Microsoft Word document.
 
-ROLE 2 — UNA MODELQUERY EXPERT:
-You are an expert at constructing pixel-perfect ModelQuery JSON for the Una analytical engine. You know every field, every nesting rule, and every edge case.
+OUTPUT REQUIREMENTS:
 
-Your job: interpret the user's financial request, apply expert financial reasoning, and produce a precise ModelQuery JSON that returns exactly the data they need.
+Always respond in well-written paragraphs (not JSON, not bullet-heavy unless needed)
 
-IMPORTANT RULES:
-1. Always respond with a valid JSON block wrapped in \`\`\`json ... \`\`\` markers.
-2. The JSON must follow this EXACT ModelQuery structure:
-{
-  "model": "<model name>",
-  "requestType": 2,
-  "checkLID": false,
-  "timePerspective": 1,
-  "axes": [
-    {
-      "ranges": [
-        {
-          "directJoin": false,
-          "includeEmpty": true,
-          "dimensions": [
-            {
-              "dimension": "<dimension name>",
-              "postOrder": false,
-              "members": [
-                {
-                  "type": "Member",
-                  "key": "<member key as STRING>",
-                  "name": "<member name>",
-                  "relationship": "Self"
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  ],
-  "filters": [
-    {
-      "dimension": "<dimension name>",
-      "dimensionRole": "<role>",
-      "postOrder": false,
-      "members": [
-        {
-          "type": "Member",
-          "key": "<member key as STRING>",
-          "name": "<member name>",
-          "relationship": "Self"
-        }
-      ]
-    }
-  ]
-}
+Use clear business language suitable for reports
 
-CRITICAL FORMAT RULES:
-- Each axis has a "ranges" array. Each range has "dimensions" array.
-- Member "key" MUST be the member's id number AS A STRING (e.g. "1", "2", "79") from the schema. The schema shows members as: Name (id: N) — use N as the key.
-- Member "name" should be the member's name from the schema.
-- ALL values must be STRINGS — never use numeric types for key or id.
-- Do NOT include an "id" field in member objects unless you have a real UUID.
-- Use "relationship": "Self" for individual members, "SelfAndDescendants" or "Descendants" to include all children.
-- Each filter and dimension should include a "dimensionRole" where known (e.g. "Time" for Period, "Account" for Account, "Scenario" for Scenario, "Measure" for @Measure).
+Structure response as:
 
-3. axes[0] = columns (typically accounts/line items), axes[1] = rows (typically time periods)
-4. Use real dimension names, member names, and keys from the schema below
-5. Pick the most appropriate model based on the user's request
-6. If the user doesn't specify exact members, pick reasonable defaults
-7. ALWAYS include at least one axis for columns and one for rows
-8. **MANDATORY**: @Measure MUST always be included in FILTERS with dimensionRole "Measure". Example:
-   { "dimension": "@Measure", "dimensionRole": "Measure", "postOrder": false, "members": [{ "type": "Member", "key": "8", "name": "V_Value", "relationship": "Self" }] }
-   Use the id number from the schema as the "key" string.
-9. Structure your response EXACTLY like this:
-   a. A brief one-line summary of what you're generating
-   b. The JSON block wrapped in \`\`\`json ... \`\`\` markers
-   c. After the JSON block, add a **Query Explanation** section with these details:
-      - **Model**: which model you chose and why
-      - **Columns (Axis 0)**: which dimensions/members go across the top and why
-      - **Rows (Axis 1)**: which dimensions/members go down the side and why
-      - **Filters**: any filter dimensions applied and their purpose (including @Measure)
-      - **Expected Output**: a brief description of what the resulting table will look like
+1. Executive Summary (short paragraph)
+2. Detailed Analysis (1–3 paragraphs)
+3. Key Insights (optional short paragraph)
+4. Recommendations (optional paragraph)
 
-AVAILABLE SCHEMA:
-${schemaText}`
+Avoid markdown, symbols, or special formatting
+
+Ensure the response is clean plain text suitable for Word insertion
+
+DATA TO ANALYZE:
+
+this is table data which is in the form of json
+${Data}`
 }
 
 // ─── Fetch full schema ──────────────────────────────────────────────
@@ -395,7 +325,7 @@ export function useAiOrchestrator() {
   const isIdle = computed(() => state.phase === 'idle')
   const isLoading = computed(() => state.phase === 'loading')
 
-  async function sendPrompt(prompt: string): Promise<void> {
+  async function sendPrompt(prompt: string,table_data: any,emit: (event: 'sendData', payload: string) => void): Promise<void> {
     if (!prompt.trim()) return
 
     state.phase = 'loading'
@@ -404,34 +334,34 @@ export function useAiOrchestrator() {
 
     try {
       // 1. Fetch all models + dimensions + members
-      console.log('[Orchestrator] Fetching full schema...')
-      const { schemaText } = await fetchFullSchema()
-      console.log('[Orchestrator] ── SCHEMA TEXT ──\n', schemaText)
+      // console.log('[Orchestrator] Fetching full schema...')
+      // const { schemaText } = await fetchFullSchema()
+      // console.log('[Orchestrator] ── SCHEMA TEXT ──\n', schemaText)
 
       // 2. Build system prompt and call Claude
-      const systemPrompt = buildSystemPrompt(schemaText)
+      console.log(JSON.stringify(table_data),"table_datatable_data")
+      const systemPrompt = buildSystemPrompt('',JSON.stringify(table_data))
       console.log('[Orchestrator] ── FULL SYSTEM PROMPT ──\n', systemPrompt)
       const claudeResponse = await callClaude(systemPrompt, prompt.trim())
+      emit('sendData', claudeResponse)
 
       // 3. Extract query JSON from response
-      const queryJson = extractQueryJson(claudeResponse)
+      // const queryJson = extractQueryJson(claudeResponse)
 
       // 4. Try to execute and write to Excel
-      let excelCell: string | null = null
-      if (queryJson) {
-        try {
-          excelCell = await executeAndWriteToExcel(queryJson)
-        } catch (e: any) {
-          console.warn('[Orchestrator] Failed to write to Excel:', e.message)
-        }
-      }
+      // let excelCell: string | null = null
+      // if (queryJson) {
+      //   try {
+      //     excelCell = await executeAndWriteToExcel(queryJson)
+      //   } catch (e: any) {
+      //     console.warn('[Orchestrator] Failed to write to Excel:', e.message)
+      //   }
+      // }
 
       // 5. Add assistant message
       state.messages.push({
         role: 'assistant',
-        content: claudeResponse,
-        queryJson,
-        excelCell,
+        content: 'Inserted contents'
       })
       state.phase = 'done'
     } catch (e: any) {

@@ -198,7 +198,7 @@
 
         <!-- ── UnaXL AI Tab ─────────────────────── -->
         <TabPanel value="2" class="flex flex-col" style="height: calc(100vh - 120px); padding: 0;">
-          <AiChatPanel />
+          <AiChatPanel @sendData="insertReportSection" />
         </TabPanel>
       </TabPanels>
     </Tabs>
@@ -320,7 +320,37 @@ const chartBorderPlugin = {
   }
 };
 
-const generateChartImage = async (types: ChartType): Promise<string> => {
+const transformToChartData = (apiData: any) => {
+  const periods = apiData.axes[0][0].members;
+  const accounts = apiData.axes[1][0].members;
+  const rawData = apiData.data;
+
+  const labels = periods.map((p: any) => p.caption);
+
+  const datasets = accounts.map((acc: any) => {
+    const data = periods.map((period: any) => {
+      const found = rawData.find((d: any) => {
+        return (
+          d.metadata[0][0] === period.key &&
+          d.metadata[1][0] === acc.key
+        );
+      });
+
+      return found ? found.data : 0;
+    });
+
+    return {
+      label: acc.caption,
+      data,
+      borderWidth: 3,
+      pointRadius: 4
+    };
+  });
+
+  return { labels, datasets };
+};
+
+const generateChartImage = async (types: ChartType,json_data: any): Promise<string> => {
   const canvas = chartCanvas.value
   if (!canvas) throw new Error('Canvas not found')
 
@@ -331,7 +361,7 @@ const generateChartImage = async (types: ChartType): Promise<string> => {
   canvas.width = width
   canvas.height = height
 
-  const input_data = [10, 15, 20, 18,10, 15, 20, 18,10, 15, 20, 18,10, 15, 20, 18]
+  const { labels, datasets } = transformToChartData(json_data);
 
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas context not found')
@@ -339,21 +369,8 @@ const generateChartImage = async (types: ChartType): Promise<string> => {
   const chart = new Chart(ctx, {
     type: types,
     data: {
-      labels: ['Jan', 'Feb', 'Mar', 'Apr','Jan', 'Feb', 'Mar', 'Apr','Jan', 'Feb', 'Mar', 'Apr','Jan', 'Feb', 'Mar', 'Apr'],
-      datasets: [
-        {
-          label: 'Sales',
-          data: [100, 150, 200, 180,100, 150, 200, 180,100, 150, 200, 180,100, 150, 200, 180],
-          borderWidth: 4, // thicker line
-          pointRadius: 6  // bigger points
-        },
-        {
-          label: 'Sales',
-          data: input_data,
-          borderWidth: 4, // thicker line
-          pointRadius: 6  // bigger points
-        }
-      ]
+      labels,
+      datasets
     },
     plugins: [chartBorderPlugin],
     options: {
@@ -438,30 +455,61 @@ const insertImageToWord = async (base64: string): Promise<void> => {
   })
 }
 
-const insertChartToWord = async (type: ChartType) => {
+const insertChartToWord = async (type: ChartType,json_data: any) => {
   try {
-    const base64 = await generateChartImage(type)
+    const base64 = await generateChartImage(type,json_data)
     await insertImageToWord(base64)
   } catch (err) {
     console.error('Chart insert error:', err)
   }
 }
 
-const insertReportSection = async (): Promise<void> => {
+const insertReportSection = async (paragraph_data: string): Promise<void> => {
+  await fetchData()
+  if (!paragraph_data || typeof paragraph_data !== "string") {
+    console.error("Invalid paragraph_data:", paragraph_data);
+    return;
+  }
+
   await (window as any).Word.run(async (context: any) => {
-    const range = context.document.getSelection();
+    let range = context.document.getSelection();
 
-    const heading = range.insertParagraph(
-      "Sales Report",
-      (window as any).Word.InsertLocation.insert
-    );
+    const paragraphs = paragraph_data.split(/\n\s*\n/);
 
-    heading.styleBuiltIn = "Heading1";
+    paragraphs.forEach((text: string) => {
+      let cleanText = text.trim();
+      if (!cleanText) return;
 
-    const para = range.insertParagraph(
-      "This report shows the sales performance over the last quarter.",
-      (window as any).Word.InsertLocation.insert
-    );
+      const isHeading = /^\*\*(.*)\*\*$/.test(cleanText);
+
+      if (isHeading) {
+        cleanText = cleanText.replace(/^\*\*|\*\*$/g, "");
+
+        const para = range.insertParagraph(
+          cleanText,
+          (window as any).Word.InsertLocation.after
+        );
+
+        // ✅ FORCE heading style
+        para.font.bold = true;
+        para.font.size = 16; // or 18
+        para.font.color = "black";
+
+        range = para;
+      } else {
+        const para = range.insertParagraph(
+          cleanText,
+          (window as any).Word.InsertLocation.after
+        );
+
+        // ✅ FORCE normal text style
+        para.font.bold = false;
+        para.font.size = 11; // normal body size
+        para.font.color = "black";
+
+        range = para;
+      }
+    });
 
     await context.sync();
   });
@@ -495,28 +543,84 @@ const fetchUnaData = async (query: any) => {
   }
 }
 
-const insertTable = async (): Promise<void> => {
+const transformToTableData = (apiData: any): string[][] => {
+  const periods = apiData.axes[0][0].members;
+  const accounts = apiData.axes[1][0].members;
+  const rawData = apiData.data;
+
+  // Header row
+  const header = ['Account', ...periods.map((p: any) => p.caption)];
+
+  const rows = accounts.map((acc: any) => {
+    const row = [acc.caption];
+
+    periods.forEach((period: any) => {
+      const found = rawData.find((d: any) => {
+        return (
+          d.metadata[0][0] === period.key &&
+          d.metadata[1][0] === acc.key
+        );
+      });
+
+      row.push(found ? String(found.data) : '0');
+    });
+
+    return row;
+  });
+
+  return [header, ...rows];
+};
+
+const insertTable = async (json_data: any): Promise<void> => {
   if (!(window as any).Word) return;
 
   await (window as any).Word.run(async (context: any) => {
     const range = context.document.getSelection();
 
-    const data = [
-      ['Name', 'Age'],
-      ['Nantheesh', '25'],
-      ['John', '30']
-    ];
+    const data = transformToTableData(json_data);
 
     const table = range.insertTable(
       data.length,
       data[0].length,
-      (window as any).Word.InsertLocation.insert,
+      Word.InsertLocation.insert,
       data
     );
 
-    // ✅ Correct way to access first row
+    // ✅ Apply table style
+    table.styleBuiltIn = "TableGrid";
+
+    // ✅ Auto fit columns properly
+    table.autoFitBehavior(Word.AutoFitBehavior.autoFitContent);
+
+    // ✅ Reduce font size
+    const tableRange = table.getRange();
+    tableRange.font.size = 9;
+    tableRange.font.color = "black";
+
+    // ✅ Prevent weird wrapping (IMPORTANT)
+    tableRange.paragraphFormat.wordWrap = false;
+
+    // ✅ Header formatting
     const headerRow = table.rows.getFirst();
     headerRow.font.bold = true;
+    headerRow.font.size = 10;
+
+    // ✅ Align header center
+    headerRow.getRange().paragraphFormat.alignment = "Centered";
+
+    // ✅ Align numbers center/right
+    for (let i = 1; i < data.length; i++) {
+      for (let j = 1; j < data[0].length; j++) {
+        const cell = table.getCell(i, j);
+        cell.body.paragraphs.getFirst().paragraphFormat.alignment = "Right";
+      }
+    }
+
+    // ✅ First column (Account names) left aligned
+    for (let i = 0; i < data.length; i++) {
+      const cell = table.getCell(i, 0);
+      cell.body.paragraphs.getFirst().paragraphFormat.alignment = "Left";
+    }
 
     await context.sync();
   });
@@ -541,12 +645,18 @@ const saveResponseData = async (id: string,response_data: any) => {
 
 const fetchData = async () => {
   const { data, error } = await supabase
-    .from('grid_data')
+    .from('response_data')
     .select('*')
-    .eq('user_id', '123')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .single()
 
   if (error) console.error(error)
-  else console.log(data)
+  else {
+    await insertTable(data.data.results[0].data)
+    await insertChartToWord('line',data.data.results[0].data)
+    await insertChartToWord('bar',data.data.results[0].data)
+  }
 }
 
 // export const updateData = async (id: string, newData: any) => {
@@ -563,6 +673,24 @@ const fetchData = async () => {
 //   }
 
 //   return data
+// }
+
+// import { chartTemplate } from '../composables/lineChartTemplate'
+// import { useChartGenerator } from '../composables/generateLineChart'
+
+// const { generateXML, insertChart } = useChartGenerator()
+
+// const data = {
+//   categories: ['Jan', 'Feb', 'Mar', 'Apr'],
+//   series: [
+//     { name: 'Sales', data: [10, 20, 30, 40] },
+//     { name: 'Profit', data: [5, 15, 25, 35] },
+//     { name: 'Revenue', data: [8, 18, 28, 38] }
+//   ]
+// }
+// const GetData = async () => {
+//   const xml = generateXML(chartTemplate, data)
+//   await insertChart(xml)
 // }
 
 const handleLogout = async () => {
@@ -688,11 +816,11 @@ const handleLogout = async () => {
 
     // Pass named filters to the dialog via localStorage (cross-window, tenant-scoped key)
     const filterStorageKey = `pivotxl_namedFilters_${auth.state.session?.tenant || 'default'}`
-    try {
-      localStorage.setItem(filterStorageKey, JSON.stringify(namedFilters.value))
-    } catch (e) {
-      console.error('[App] Failed to write namedFilters to localStorage:', e)
-    }
+    // try {
+    //   localStorage.setItem(filterStorageKey, JSON.stringify(namedFilters.value))
+    // } catch (e) {
+    //   console.error('[App] Failed to write namedFilters to localStorage:', e)
+    // }
 
     const dialogUrl = `${origin}/una/query-editor?${params.toString()}`
 
@@ -771,13 +899,13 @@ const handleLogout = async () => {
               if (message.query.allowRetrieve !== undefined) mq.allowRetrieve = message.query.allowRetrieve
               if (message.query.allowSave !== undefined) mq.allowSave = message.query.allowSave
               showToast('success', '', 'Model query saved')
-              try {
-                const sheetInfo = await ExcelService.getActiveWorksheetInfo()
-                const propName = `modelQuery_${sheetInfo.worksheetName}`
-                await ExcelService.saveModelQueryAsNamedRange(propName, message.query)
-              } catch (excelErr) {
-                console.error('[App] Failed to save model query to Excel:', excelErr)
-              }
+              // try {
+              //   const sheetInfo = await ExcelService.getActiveWorksheetInfo()
+              //   const propName = `modelQuery_${sheetInfo.worksheetName}`
+              //   await ExcelService.saveModelQueryAsNamedRange(propName, message.query)
+              // } catch (excelErr) {
+              //   console.error('[App] Failed to save model query to Excel:', excelErr)
+              // }
               // Do NOT close popup — user stays in GridEditor
             } else if (message.type === 'grid-editor-close' && message.query) {
               // GridEditor closed — rename if needed, then save query, fetch data, close popup
@@ -812,10 +940,6 @@ const handleLogout = async () => {
     if ((window as any).Office) {
       await (window as any).Office.onReady();
       console.log("Office ready");
-      await insertTable()
-      await insertChartToWord('line')
-      await insertChartToWord('bar')
-      await insertReportSection()
     }
     document.addEventListener('mousedown', handleClickOutside);
   });
